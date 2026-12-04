@@ -1,0 +1,32 @@
+# Swift Package Manager & build artifacts
+.build/
+.swiftpm/
+dist/
+*.app/
+*.dmg
+*.icns
+*.iconset/
+
+# Xcode
+DerivedData/
+xcuserdata/
+*.xcodeproj/
+*.xcworkspace/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.dSYM/
+*.dSYM.zip
+
+# Local app data & backups (prevent accidental leaks)
+subscriptions.json
+subscriptions.json.bak
+risubs-backup-*.json
+
+# macOS & editors
+.DS_Store
+._*
+.vscode/
+.idea/
+*.swp
+*~
