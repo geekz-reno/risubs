@@ -8,6 +8,7 @@ struct SubscriptionFormSheet: View {
     let existing: Subscription?
 
     @State private var presetQuery: String = ""
+    @State private var showsPriceHistory = false
     @State private var name: String
     @State private var category: SubscriptionCategory
     @State private var status: SubscriptionStatus
@@ -17,6 +18,7 @@ struct SubscriptionFormSheet: View {
     @State private var cycleKind: CycleKind
     @State private var customDays: Int
     @State private var targetDate: Date
+    @State private var noticeDays: Int
     @State private var autoRenew: Bool
     @State private var remindersEnabled: Bool
     @State private var useCustomLeadDays: Bool
@@ -51,6 +53,7 @@ struct SubscriptionFormSheet: View {
     init(state: AppState, existing: Subscription?) {
         self.state = state
         self.existing = existing
+        _noticeDays = State(initialValue: existing?.noticeDays ?? 0)
 
         let displayCurrency = state.database.settings.displayCurrency
         if let existing {
@@ -175,6 +178,16 @@ struct SubscriptionFormSheet: View {
         CurrencyFormatter.parseAmount(convertedAmountText, currency: displayCurrency)
     }
 
+    private var validationMessage: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Enter a subscription name."
+        }
+        if parsedPrice == nil {
+            return "Enter a price of zero or more."
+        }
+        return nil
+    }
+
     private var isSchedulableStatus: Bool {
         status == .active || status == .trial
     }
@@ -201,6 +214,27 @@ struct SubscriptionFormSheet: View {
                 scheduleSection
                 if isSchedulableStatus {
                     remindersSection
+                }
+                if let history = existing?.priceHistory, !history.isEmpty {
+                    Section {
+                        DisclosureGroup("Price history (\(history.count))", isExpanded: $showsPriceHistory) {
+                            ForEach(history.indices.reversed(), id: \.self) { index in
+                                let change = history[index]
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(change.date.formattedShort())
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text("\(change.previous.formatted) → \(change.updated.formatted)")
+                                        .monospacedDigit()
+                                    if let delta = change.annualDifference {
+                                        Text("Annual change: \(CurrencyFormatter.format(delta, currency: change.updated.currency))")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 notesSection
             }
@@ -255,6 +289,11 @@ struct SubscriptionFormSheet: View {
                     dismiss()
                 }
             }
+            if let validationMessage {
+                Text(validationMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             Button("Cancel") {
                 dismiss()
@@ -266,7 +305,7 @@ struct SubscriptionFormSheet: View {
             }
             .keyboardShortcut(.defaultAction)
             .buttonStyle(.borderedProminent)
-            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || parsedPrice == nil)
+            .disabled(validationMessage != nil)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -293,9 +332,15 @@ struct SubscriptionFormSheet: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear preset search")
                     }
                 }
 
+                if filteredPresets.isEmpty {
+                    Text("No matching services. Enter a name below to add your own.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(filteredPresets) { preset in
@@ -392,7 +437,8 @@ struct SubscriptionFormSheet: View {
         Section("Billing") {
             LabeledContent("Amount") {
                 HStack(spacing: 8) {
-                    TextField("0", text: $priceText)
+                    TextField("Price", text: $priceText, prompt: Text("0"))
+                        .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 110)
                         .onChange(of: priceText) { _, _ in
@@ -414,7 +460,8 @@ struct SubscriptionFormSheet: View {
                     }
 
                     if currencySelection == "CUSTOM" {
-                        TextField("ISO", text: $customCurrencyCode)
+                        TextField("Currency code", text: $customCurrencyCode, prompt: Text("ISO"))
+                            .labelsHidden()
                             .frame(width: 58)
                             .onChange(of: customCurrencyCode) { _, _ in
                                 userEditedConvertedAmount = false
@@ -444,7 +491,8 @@ struct SubscriptionFormSheet: View {
             if needsConversion {
                 LabeledContent("In \(displayCurrency)") {
                     HStack(spacing: 8) {
-                        TextField(displayCurrency, text: $convertedAmountText)
+                        TextField("Converted price in \(displayCurrency)", text: $convertedAmountText, prompt: Text("0"))
+                            .labelsHidden()
                             .multilineTextAlignment(.trailing)
                             .frame(width: 120)
                             .onChange(of: convertedAmountText) { _, newValue in
@@ -512,6 +560,13 @@ struct SubscriptionFormSheet: View {
                     displayedComponents: .date
                 )
 
+                Stepper(value: $noticeDays, in: 0...365) {
+                    LabeledContent("Cancellation notice", value: noticeDays == 0 ? "None" : "\(noticeDays) \(noticeDays == 1 ? "day" : "days")")
+                }
+                if noticeDays > 0 {
+                    Label("Cancel by \(LocalDate(date: targetDate).addingDays(-noticeDays).formattedShort())", systemImage: "calendar.badge.clock")
+                        .font(.callout.weight(.medium))
+                }
                 if status == .active {
                     Toggle("Auto-renew", isOn: $autoRenew)
                 }
@@ -521,7 +576,7 @@ struct SubscriptionFormSheet: View {
 
     private var remindersSection: some View {
         Section("Reminders") {
-            Toggle("Notify before renewal", isOn: $remindersEnabled)
+            Toggle(status == .trial ? "Notify before trial ends" : "Notify before renewal", isOn: $remindersEnabled)
 
             if remindersEnabled {
                 Toggle("Custom reminder days", isOn: $useCustomLeadDays)
@@ -686,7 +741,7 @@ struct SubscriptionFormSheet: View {
         let savedConvertedCurrency: String? = (needsConversion && savedConvertedPrice != nil) ? displayCurrency : nil
         let savedRate: Decimal? = (needsConversion && savedConvertedPrice != nil) ? exchangeRate : nil
 
-        let sub = Subscription(
+        var sub = Subscription(
             id: existing?.id ?? UUID(),
             name: name,
             category: category,
@@ -697,7 +752,7 @@ struct SubscriptionFormSheet: View {
             exchangeRateUsed: savedRate,
             billingCycle: currentBillingCycle,
             nextBillingDate: chosenDate,
-            billingAnchorDay: chosenDate.day,
+            billingAnchorDay: chosenDate == existing?.nextBillingDate ? existing?.billingAnchorDay : chosenDate.day,
             status: status,
             trialEndDate: status == .trial ? chosenDate : nil,
             autoRenew: status == .active ? autoRenew : false,
@@ -713,6 +768,7 @@ struct SubscriptionFormSheet: View {
             updatedAt: Date()
         )
 
+        sub.noticeDays = noticeDays == 0 ? nil : noticeDays
         state.saveSubscription(sub)
         dismiss()
     }

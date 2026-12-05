@@ -125,7 +125,11 @@ struct SettingsSheet: View {
                     }
 
                     let count = state.schedulePlan.notifications.count
-                    if let until = state.schedulePlan.coveredUntil, count > 0 {
+                    if state.failedReminderCount > 0 {
+                        LabeledContent("\(count) scheduled · \(state.failedReminderCount) failed") {
+                            Button("Retry", action: state.scheduleNotificationSync)
+                        }
+                    } else if let until = state.schedulePlan.coveredUntil, count > 0 {
                         Text("\(count) of \(ReminderPlanner.maxScheduledNotifications) reminder slots queued through \(until.formattedShort()).")
                             .font(.caption)
                             .foregroundStyle(.secondary)

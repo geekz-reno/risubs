@@ -18,12 +18,17 @@ struct DashboardWindowView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        metricsOverview
-
-                        if !state.attentionSubscriptions.isEmpty {
-                            attentionCard
+                        if !isSearching && !state.database.subscriptions.isEmpty {
+                            if state.selectedFilter == .upcoming30 {
+                                forecastCard
+                            } else if state.selectedFilter == .active || state.selectedFilter == .all {
+                                metricsOverview
+                            }
+                            if (state.selectedFilter == .active || state.selectedFilter == .all || state.selectedFilter == .upcoming30)
+                                && !state.attentionSubscriptions.isEmpty {
+                                attentionCard
+                            }
                         }
-
                         subscriptionListSection
                     }
                     .padding(.horizontal, 22)
@@ -37,7 +42,7 @@ struct DashboardWindowView: View {
             .frame(minWidth: 580)
             .navigationTitle(state.selectedFilter.title)
             .navigationSubtitle(detailSubtitle)
-            .searchable(text: $state.searchQuery, placement: .toolbar, prompt: "Search")
+            .searchable(text: $state.searchQuery, placement: .toolbar, prompt: "Search subscriptions")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Menu {
@@ -65,6 +70,10 @@ struct DashboardWindowView: View {
                             state.showingSettingsSheet = true
                         }
                         Divider()
+                        Button("Export Visible Dates to Calendar…") {
+                            state.exportCalendar(state.filteredSubscriptions)
+                        }
+                        .disabled(!state.filteredSubscriptions.contains { $0.effectiveTargetDate != nil })
                         Button("Export Backup…") {
                             state.exportBackup()
                         }
@@ -101,6 +110,10 @@ struct DashboardWindowView: View {
         let count = state.filteredSubscriptions.count
         let noun = count == 1 ? "subscription" : "subscriptions"
         return "\(count) \(noun)"
+    }
+
+    private var isSearching: Bool {
+        !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - Sidebar
@@ -370,13 +383,13 @@ struct DashboardWindowView: View {
                     Spacer(minLength: 10)
 
                     if sub.status == .trial {
-                        Button("Cancel") {
+                        Button("Mark Cancelled") {
                             state.markCancelled(sub)
                         }
                         .controlSize(.small)
                         .buttonStyle(.bordered)
 
-                        Button("Convert") {
+                        Button("Convert to Active") {
                             state.convertTrialToActive(sub)
                         }
                         .controlSize(.small)
@@ -405,6 +418,43 @@ struct DashboardWindowView: View {
         )
     }
 
+    private var forecastCard: some View {
+        let end = state.today.addingDays(29)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Next 30 days", systemImage: "calendar")
+                    .font(.headline)
+                Spacer()
+                Text("\(state.today.formattedCompact(referenceYear: state.today.year)) – \(end.formattedCompact(referenceYear: state.today.year))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            forecastLine("Renewals", amounts: state.upcomingCharges.renewals)
+            forecastLine("Potential trial charges", amounts: state.upcomingCharges.trialConversions)
+        }
+        .padding(16)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+    }
+
+    private func forecastLine(_ label: String, amounts: [String: Decimal]) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 3) {
+                if amounts.isEmpty {
+                    Text("None").foregroundStyle(.secondary)
+                }
+                ForEach(amounts.keys.sorted(), id: \.self) { code in
+                    Text(CurrencyFormatter.format(amounts[code, default: 0], currency: code))
+                        .font(.body.weight(.medium).monospacedDigit())
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private func attentionLabel(for sub: Subscription, days: Int) -> String {
         if sub.status == .trial {
             if days < 0 { return "Trial ended \(-days)d ago" }
@@ -424,7 +474,7 @@ struct DashboardWindowView: View {
             emptyStateView
         } else {
             LazyVStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, sub in
+                ForEach(items) { sub in
                     SubscriptionRowView(
                         subscription: sub,
                         today: state.today,
@@ -441,6 +491,7 @@ struct DashboardWindowView: View {
                         onCopyEmail: { email in
                             state.copyToClipboard(email, message: "Copied \(email).")
                         },
+                        onExport: { state.exportCalendar([sub]) },
                         onConvertTrial: {
                             state.convertTrialToActive(sub)
                         },
@@ -455,7 +506,7 @@ struct DashboardWindowView: View {
                         }
                     )
 
-                    if index < items.count - 1 {
+                    if sub.id != items.last?.id {
                         Divider()
                             .padding(.leading, 62)
                     }
@@ -472,10 +523,16 @@ struct DashboardWindowView: View {
 
     @ViewBuilder
     private var emptyStateView: some View {
-        if !state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView.search(text: state.searchQuery)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 56)
+        if isSearching {
+            ContentUnavailableView {
+                Label("No matches", systemImage: "magnifyingglass")
+            } description: {
+                Text("No subscriptions match “\(state.searchQuery)” in \(state.selectedFilter.title).")
+            } actions: {
+                Button("Clear Search") { state.searchQuery = "" }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 56)
         } else if state.database.subscriptions.isEmpty {
             ContentUnavailableView {
                 Label("No Subscriptions", systemImage: "calendar.badge.plus")
@@ -526,6 +583,7 @@ struct DashboardWindowView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss message")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -543,10 +601,13 @@ struct DashboardWindowView: View {
                     .foregroundStyle(.secondary)
             } else if state.notificationStatus == .authorized || state.notificationStatus == .provisional {
                 Circle()
-                    .fill(.green)
+                    .fill(state.failedReminderCount > 0 ? Color.orange : Color.green)
                     .frame(width: 7, height: 7)
                 let count = state.schedulePlan.notifications.count
-                if count == 0 {
+                if state.failedReminderCount > 0 {
+                    Text("\(count) scheduled · \(state.failedReminderCount) failed")
+                    Button("Retry", action: state.scheduleNotificationSync)
+                } else if count == 0 {
                     Text("Reminders ready")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -601,6 +662,7 @@ private struct SubscriptionRowView: View {
     let onEdit: () -> Void
     let onOpenWebsite: (URL) -> Void
     let onCopyEmail: (String) -> Void
+    let onExport: () -> Void
     let onConvertTrial: () -> Void
     let onTogglePause: () -> Void
     let onMarkCancelled: () -> Void
@@ -613,10 +675,40 @@ private struct SubscriptionRowView: View {
     }
 
     var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onEdit) {
+                rowDetails.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Edit subscription")
+
+            Menu {
+                rowActions
+            } label: {
+                Label("Actions for \(subscription.name)", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Actions for \(subscription.name)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(rowBackground)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .contextMenu { rowActions }
+    }
+
+    private var rowDetails: some View {
         let days = BillingCalculator.daysUntilDue(for: subscription, asOf: today)
         let isMuted = subscription.status == .paused || subscription.status == .cancelled
 
-        HStack(spacing: 12) {
+        return HStack(spacing: 12) {
             SubscriptionIconView(
                 iconDomain: subscription.iconDomain,
                 symbolName: subscription.symbolName,
@@ -653,35 +745,27 @@ private struct SubscriptionRowView: View {
                     }
 
                     if let email = subscription.accountEmail, !email.isEmpty {
-                        Text("·").foregroundStyle(.quaternary)
-                        Text(email).lineLimit(1)
-                    }
-
-                    if !subscription.notes.isEmpty {
-                        Text("·").foregroundStyle(.quaternary)
-                        Text(subscription.notes).lineLimit(1)
+                        Text("·")
+                        Text(email).truncationMode(.middle)
                     }
                 }
+                .lineLimit(1)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+                if let deadline = subscription.cancellationDeadline {
+                    Label("Cancel by \(deadline.formattedCompact(referenceYear: today.year))", systemImage: "calendar.badge.clock")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                } else if !subscription.notes.isEmpty {
+                    Text(subscription.notes)
+                        .lineLimit(1)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer(minLength: 10)
-
-            if let url = webURL {
-                Button {
-                    onOpenWebsite(url)
-                } label: {
-                    Image(systemName: "arrow.up.right")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .opacity(isHovered ? 1 : 0)
-                .help("Open \(url.host ?? "website")")
-            }
 
             if let days {
                 dueIndicator(days: days, isTrial: subscription.status == .trial)
@@ -709,50 +793,43 @@ private struct SubscriptionRowView: View {
             }
             .frame(minWidth: 112, alignment: .trailing)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(rowBackground)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
+    }
+
+    @ViewBuilder
+    private var rowActions: some View {
+        Button("Edit…", action: onEdit)
+        if let url = webURL {
+            Button("Open Website") {
+                onOpenWebsite(url)
+            }
         }
-        .onTapGesture {
-            onEdit()
+        if let email = subscription.accountEmail, !email.isEmpty {
+            Button("Copy Account") {
+                onCopyEmail(email)
+            }
         }
-        .contextMenu {
-            Button("Edit…") {
-                onEdit()
+        if subscription.effectiveTargetDate != nil {
+            Button("Export Date to Calendar…", action: onExport)
+        }
+        Divider()
+        if subscription.status == .trial {
+            Button("Convert to Active") {
+                onConvertTrial()
             }
-            if let url = webURL {
-                Button("Open Website") {
-                    onOpenWebsite(url)
-                }
+        }
+        if subscription.status == .active || subscription.status == .paused {
+            Button(subscription.status == .paused ? "Resume" : "Pause") {
+                onTogglePause()
             }
-            if let email = subscription.accountEmail, !email.isEmpty {
-                Button("Copy Account") {
-                    onCopyEmail(email)
-                }
+        }
+        if subscription.status != .cancelled {
+            Button("Mark Cancelled") {
+                onMarkCancelled()
             }
-            Divider()
-            if subscription.status == .trial {
-                Button("Convert to Active") {
-                    onConvertTrial()
-                }
-            }
-            if subscription.status == .active || subscription.status == .paused {
-                Button(subscription.status == .paused ? "Resume" : "Pause") {
-                    onTogglePause()
-                }
-            }
-            if subscription.status != .cancelled {
-                Button("Mark Cancelled") {
-                    onMarkCancelled()
-                }
-            }
-            Divider()
-            Button("Delete", role: .destructive) {
-                onDelete()
-            }
+        }
+        Divider()
+        Button("Delete", role: .destructive) {
+            onDelete()
         }
     }
 

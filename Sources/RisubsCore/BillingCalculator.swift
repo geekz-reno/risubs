@@ -117,19 +117,9 @@ public enum BillingCalculator {
                 return sub
             }
             var copy = sub
-            var iterations = 0
-            while copy.nextBillingDate < today && iterations < 500 {
-                let next = copy.nextBillingDate.adding(
-                    cycle: copy.billingCycle,
-                    anchorDay: copy.billingAnchorDay,
-                    in: calendar
-                )
-                if next <= copy.nextBillingDate {
-                    break
-                }
-                copy.nextBillingDate = next
-                iterations += 1
-            }
+            copy.nextBillingDate = sub.nextBillingDate.firstOccurrence(
+                onOrAfter: today, cycle: sub.billingCycle, anchorDay: sub.billingAnchorDay
+            )
             if copy.nextBillingDate != sub.nextBillingDate {
                 didChange = true
                 copy.updatedAt = Date()

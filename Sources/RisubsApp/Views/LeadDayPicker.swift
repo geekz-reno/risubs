@@ -28,6 +28,9 @@ struct LeadDayPicker: View {
                         .foregroundStyle(isSelected ? .white : .primary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(day == 0 ? "Same day" : "\(day) \(day == 1 ? "day" : "days") before")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .help(selection.count == 1 && isSelected ? "Keep at least one reminder day selected" : "Change reminder days")
             }
         }
     }

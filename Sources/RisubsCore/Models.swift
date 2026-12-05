@@ -139,6 +139,32 @@ public enum SubscriptionStatus: String, Codable, CaseIterable, Sendable, Identif
     }
 }
 
+public struct PlanPrice: Codable, Hashable, Sendable {
+    public let amount: Decimal
+    public let currency: String
+    public let cycle: BillingCycle
+
+    init(_ subscription: Subscription) {
+        amount = subscription.price
+        currency = subscription.currency
+        cycle = subscription.billingCycle
+    }
+
+    public var formatted: String { CurrencyFormatter.format(amount, currency: currency) + cycle.shortSuffix }
+}
+
+public struct PriceChange: Codable, Hashable, Sendable {
+    public let date: LocalDate
+    public let previous: PlanPrice
+    public let updated: PlanPrice
+
+    public var annualDifference: Decimal? {
+        guard previous.currency == updated.currency else { return nil }
+        return BillingCalculator.yearlyEquivalent(price: updated.amount, cycle: updated.cycle)
+            - BillingCalculator.yearlyEquivalent(price: previous.amount, cycle: previous.cycle)
+    }
+}
+
 public struct Subscription: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -152,6 +178,24 @@ public struct Subscription: Identifiable, Codable, Hashable, Sendable {
     public var nextBillingDate: LocalDate
     public var billingAnchorDay: Int
     public var status: SubscriptionStatus
+    public var noticeDays: Int?
+    public var priceHistory: [PriceChange]?
+
+    public var cancellationDeadline: LocalDate? {
+        guard let noticeDays, noticeDays > 0 else { return nil }
+        return effectiveTargetDate?.addingDays(-noticeDays)
+    }
+
+    public mutating func recordPriceChange(from old: Subscription, on date: LocalDate) {
+        priceHistory = old.priceHistory
+        let previous = PlanPrice(old)
+        let updated = PlanPrice(self)
+        if previous != updated {
+            if priceHistory == nil { priceHistory = [] }
+            priceHistory?.append(PriceChange(date: date, previous: previous, updated: updated))
+        }
+    }
+
     public var trialEndDate: LocalDate?
     public var autoRenew: Bool
     public var remindersEnabled: Bool
@@ -252,6 +296,7 @@ public struct Subscription: Identifiable, Codable, Hashable, Sendable {
             copy.convertedPrice = nil
             copy.exchangeRateUsed = nil
         }
+        copy.noticeDays = copy.noticeDays.flatMap { (1...365).contains($0) ? $0 : nil }
         copy.billingAnchorDay = min(max(copy.billingAnchorDay, 1), 31)
         if case .customDays(let d) = copy.billingCycle {
             copy.billingCycle = .customDays(max(1, d))

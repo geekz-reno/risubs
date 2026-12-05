@@ -118,8 +118,12 @@ public enum ReminderPlanner {
                 continue
             }
 
+            var leads = leadDays
+            if let notice = sub.noticeDays, !leads.contains(notice) {
+                leads.append(notice)
+            }
             for targetDate in targetDates {
-                for lead in leadDays {
+                for lead in leads {
                     let alertDate = targetDate.addingDays(-lead, in: calendar)
                     guard let fireDate = alertDate.toDate(
                         hour: settings.reminderHour,
@@ -191,7 +195,9 @@ public enum ReminderPlanner {
         calendar: Calendar = .current
     ) -> (title: String, subtitle: String, body: String) {
         let title: String
-        if isTrial {
+        if sub.noticeDays == leadDays {
+            title = "Cancellation deadline today: \(sub.name)"
+        } else if isTrial {
             switch leadDays {
             case 0: title = "Free trial ends today: \(sub.name)"
             case 1: title = "Free trial ends tomorrow: \(sub.name)"
@@ -248,14 +254,7 @@ public enum ReminderPlanner {
         anchorDay: Int,
         calendar: Calendar
     ) -> [LocalDate] {
-        var current = firstDate
-        var rollGuard = 0
-        while current < today && rollGuard < 500 {
-            let next = current.adding(cycle: cycle, anchorDay: anchorDay, in: calendar)
-            if next <= current { break }
-            current = next
-            rollGuard += 1
-        }
+        var current = firstDate.firstOccurrence(onOrAfter: today, cycle: cycle, anchorDay: anchorDay)
 
         var dates: [LocalDate] = []
         while current <= horizonEnd && dates.count < maxOccurrencesPerSubscription {

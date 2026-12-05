@@ -87,6 +87,24 @@ public struct LocalDate: Hashable, Comparable, Sendable, CustomStringConvertible
         }
     }
 
+    func firstOccurrence(onOrAfter start: LocalDate, cycle: BillingCycle, anchorDay: Int) -> LocalDate {
+        guard self < start else { return self }
+        let interval: Int
+        switch cycle {
+        case .weekly: interval = 7
+        case .customDays(let days): interval = max(1, days)
+        case .monthly, .quarterly, .yearly:
+            let months = cycle == .monthly ? 1 : (cycle == .quarterly ? 3 : 12)
+            let elapsed = (start.year - year) * 12 + start.month - month
+            let jump = elapsed / months * months
+            let anchor = min(max(anchorDay, 1), 31)
+            let candidate = jump == 0 ? self : addingMonths(jump, anchorDay: anchor)
+            return candidate >= start ? candidate : candidate.addingMonths(months, anchorDay: anchor)
+        }
+        let remainder = daysUntil(start) % interval
+        return remainder == 0 ? start : start.addingDays(interval - remainder)
+    }
+
     public func formattedShort(in _: Calendar = .current) -> String {
         guard Self.isValid(year: year, month: month, day: day) else {
             return isoString

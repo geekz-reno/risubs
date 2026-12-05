@@ -87,6 +87,8 @@ final class AppState {
 
     var database: RisubsDatabase = RisubsDatabase()
     var schedulePlan: SchedulePlan = .empty
+    var failedReminderCount = 0
+    private(set) var upcomingCharges = UpcomingCharges()
     var notificationStatus: UNAuthorizationStatus = .notDetermined
 
     var selectedFilter: SidebarFilter = .active {
@@ -200,6 +202,7 @@ final class AppState {
         }
 
         if let idx = database.subscriptions.firstIndex(where: { $0.id == sanitized.id }) {
+            sanitized.recordPriceChange(from: database.subscriptions[idx], on: today)
             database.subscriptions[idx] = sanitized
         } else {
             database.subscriptions.append(sanitized)
@@ -257,7 +260,7 @@ final class AppState {
     func requestNotificationsPermission() {
         Task {
             let granted = await notificationManager.requestAuthorization()
-            await refreshNotificationStatusAndSync()
+            scheduleNotificationSync()
             if granted {
                 showBanner("Notifications enabled.")
             } else {
@@ -272,7 +275,7 @@ final class AppState {
         Task {
             do {
                 try await notificationManager.sendTestNotification(sample: sample, settings: settings)
-                await refreshNotificationStatusAndSync()
+                scheduleNotificationSync()
                 showBanner("Test notification sent.")
             } catch {
                 showBanner(error.localizedDescription, isError: true)
@@ -292,6 +295,19 @@ final class AppState {
     }
 
     // MARK: - Local JSON Backup
+
+    func exportCalendar(_ subscriptions: [Subscription]) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.calendarEvent]
+        panel.nameFieldStringValue = "risubs-renewals.ics"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try CalendarExport.events(for: subscriptions).write(to: url, atomically: true, encoding: .utf8)
+            showBanner("Exported \(url.lastPathComponent).")
+        } catch {
+            showBanner("Calendar export failed: \(error.localizedDescription)", isError: true)
+        }
+    }
 
     func exportBackup() {
         let panel = NSSavePanel()
@@ -390,7 +406,9 @@ final class AppState {
             }
         }
 
+        var charges = UpcomingCharges()
         for sub in subs {
+            charges.include(sub, starting: currentDay)
             catCounts[sub.category, default: 0] += 1
 
             if let email = sub.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
@@ -412,7 +430,7 @@ final class AppState {
             }
 
             if let days = BillingCalculator.daysUntilDue(for: sub, asOf: currentDay) {
-                if days <= 30 {
+                if days < 30 {
                     upcomingCount += 1
                 }
                 if (sub.status == .trial && days <= 1) || (sub.status == .active && days <= 0) {
@@ -441,6 +459,7 @@ final class AppState {
             counts[.category(cat)] = count
         }
 
+        upcomingCharges = charges
         coreCounts = counts
         accountCounts = acctCounts
         knownEmails = emails.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
@@ -461,7 +480,7 @@ final class AppState {
                 guard let days = BillingCalculator.daysUntilDue(for: sub, asOf: currentDay) else {
                     return false
                 }
-                return days <= 30
+                return days < 30
             case .trials:
                 return sub.status == .trial
             case .all:
@@ -517,19 +536,18 @@ final class AppState {
         scheduleNotificationSync()
     }
 
-    private func scheduleNotificationSync() {
-        syncTask?.cancel()
+    func scheduleNotificationSync() {
+        let previous = syncTask
+        previous?.cancel()
         syncTask = Task { [weak self] in
-            guard let self else { return }
-            await self.refreshNotificationStatusAndSync()
+            await previous?.value
+            guard !Task.isCancelled, let self else { return }
+            let result = await notificationManager.syncNotifications(database: database)
+            guard !Task.isCancelled else { return }
+            notificationStatus = result.status
+            schedulePlan = result.plan
+            failedReminderCount = result.failed
         }
-    }
-
-    func refreshNotificationStatusAndSync() async {
-        let result = await notificationManager.syncNotifications(database: database)
-        guard !Task.isCancelled else { return }
-        notificationStatus = result.status
-        schedulePlan = result.plan
     }
 
     private func observeDayChanges() {

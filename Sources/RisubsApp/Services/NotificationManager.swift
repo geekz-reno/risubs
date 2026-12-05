@@ -83,25 +83,37 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func syncNotifications(database: RisubsDatabase) async -> (status: UNAuthorizationStatus, plan: SchedulePlan) {
+    private var acceptedItems: [String: PlannedNotification] = [:]
+
+    func syncNotifications(database: RisubsDatabase) async -> (status: UNAuthorizationStatus, plan: SchedulePlan, failed: Int) {
+        guard hasValidBundle else { return (.notDetermined, .empty, 0) }
         let plan = ReminderPlanner.plan(database: database, now: Date())
-        guard hasValidBundle else { return (.notDetermined, plan) }
 
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
-        let staleIds = pending
-            .map(\.identifier)
-            .filter { $0.hasPrefix(ReminderPlanner.identifierPrefix) }
+        let ids = Set(pending.map(\.identifier))
+        let wanted = Set(plan.notifications.map(\.identifier))
+        let staleIds = ids.subtracting(wanted).filter {
+            $0.hasPrefix(ReminderPlanner.identifierPrefix)
+                && !$0.hasPrefix("risubs.test.") && !$0.hasPrefix("risubs.snooze.")
+        }
         if !staleIds.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: staleIds)
+            center.removePendingNotificationRequests(withIdentifiers: Array(staleIds))
         }
 
         let status = await refreshAuthorizationStatus()
         guard status == .authorized || status == .provisional else {
-            return (status, plan)
+            acceptedItems = [:]
+            return (status, .empty, 0)
         }
 
+        var accepted: [PlannedNotification] = []
         for item in plan.notifications {
+            if Task.isCancelled { break }
+            if ids.contains(item.identifier), acceptedItems[item.identifier] == item {
+                accepted.append(item)
+                continue
+            }
             let content = buildContent(
                 title: item.title,
                 subtitle: item.subtitle,
@@ -114,10 +126,17 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             )
             let trigger = UNCalendarNotificationTrigger(dateMatching: item.fireComponents, repeats: false)
             let request = UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
-            try? await center.add(request)
+            do {
+                try await center.add(request)
+                accepted.append(item)
+            } catch {
+                continue
+            }
         }
 
-        return (status, plan)
+        acceptedItems = Dictionary(accepted.map { ($0.identifier, $0) }, uniquingKeysWith: { _, last in last })
+        let confirmed = SchedulePlan(notifications: accepted, coveredUntil: accepted.map(\.targetDate).max(), wasCapped: plan.wasCapped)
+        return (status, confirmed, plan.notifications.count - accepted.count)
     }
 
     func sendTestNotification(sample: Subscription?, settings: AppSettings) async throws {

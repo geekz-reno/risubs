@@ -16,6 +16,10 @@
 - **Site Icons & Quick Presets**: Includes presets for common services and caches site icons locally when entering a website URL.
 - **Local JSON Storage & Backups**: Stores everything in `~/Library/Application Support/Risubs/` with one-click JSON export, merge import, and full restore.
 
+Upcoming shows charges due today and over the following 29 days, grouped by billing currency. Potential first trial charges appear separately. Set cancellation notice in the subscription editor to see the deadline and receive an alert when reminders are enabled.
+
+Price and billing-cycle changes appear in the editor’s Price History with the save date and annual difference for same-currency edits. Use a row’s context menu to export its next renewal or trial end as an all-day calendar event. The More menu exports dates for the visible list.
+
 ## Requirements
 
 - macOS 14.0 (Sonoma) or later
