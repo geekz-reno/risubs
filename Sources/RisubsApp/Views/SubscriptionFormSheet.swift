@@ -227,7 +227,14 @@ struct SubscriptionFormSheet: View {
                                     Text("\(change.previous.formatted) → \(change.updated.formatted)")
                                         .monospacedDigit()
                                     if let delta = change.annualDifference {
-                                        Text("Annual change: \(CurrencyFormatter.format(delta, currency: change.updated.currency))")
+                                        let deltaText: String = if delta == 0 {
+                                            "No annual change"
+                                        } else if delta > 0 {
+                                            "Annual change: +\(CurrencyFormatter.format(delta, currency: change.updated.currency))"
+                                        } else {
+                                            "Annual change: \(CurrencyFormatter.format(delta, currency: change.updated.currency))"
+                                        }
+                                        Text(deltaText)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
@@ -340,25 +347,26 @@ struct SubscriptionFormSheet: View {
                     Text("No matching services. Enter a name below to add your own.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(filteredPresets) { preset in
-                            Button {
-                                applyPreset(preset)
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(ColorHex.color(from: preset.accentHex))
-                                        .frame(width: 7, height: 7)
-                                    Text(preset.name)
-                                        .font(.caption.weight(.medium))
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(filteredPresets) { preset in
+                                Button {
+                                    applyPreset(preset)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Circle()
+                                            .fill(ColorHex.color(from: preset.accentHex))
+                                            .frame(width: 7, height: 7)
+                                        Text(preset.name)
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -564,8 +572,10 @@ struct SubscriptionFormSheet: View {
                     LabeledContent("Cancellation notice", value: noticeDays == 0 ? "None" : "\(noticeDays) \(noticeDays == 1 ? "day" : "days")")
                 }
                 if noticeDays > 0 {
-                    Label("Cancel by \(LocalDate(date: targetDate).addingDays(-noticeDays).formattedShort())", systemImage: "calendar.badge.clock")
+                    let deadline = LocalDate(date: targetDate).addingDays(-noticeDays)
+                    Label("Cancel by \(deadline.formattedShort())", systemImage: "calendar.badge.clock")
                         .font(.callout.weight(.medium))
+                        .foregroundStyle(deadline < state.today ? .orange : .secondary)
                 }
                 if status == .active {
                     Toggle("Auto-renew", isOn: $autoRenew)
@@ -741,7 +751,7 @@ struct SubscriptionFormSheet: View {
         let savedConvertedCurrency: String? = (needsConversion && savedConvertedPrice != nil) ? displayCurrency : nil
         let savedRate: Decimal? = (needsConversion && savedConvertedPrice != nil) ? exchangeRate : nil
 
-        var sub = Subscription(
+        let sub = Subscription(
             id: existing?.id ?? UUID(),
             name: name,
             category: category,
@@ -754,6 +764,8 @@ struct SubscriptionFormSheet: View {
             nextBillingDate: chosenDate,
             billingAnchorDay: chosenDate == existing?.nextBillingDate ? existing?.billingAnchorDay : chosenDate.day,
             status: status,
+            noticeDays: noticeDays == 0 ? nil : noticeDays,
+            priceHistory: existing?.priceHistory,
             trialEndDate: status == .trial ? chosenDate : nil,
             autoRenew: status == .active ? autoRenew : false,
             remindersEnabled: remindersEnabled,
@@ -768,7 +780,6 @@ struct SubscriptionFormSheet: View {
             updatedAt: Date()
         )
 
-        sub.noticeDays = noticeDays == 0 ? nil : noticeDays
         state.saveSubscription(sub)
         dismiss()
     }

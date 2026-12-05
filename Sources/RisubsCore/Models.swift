@@ -145,9 +145,21 @@ public struct PlanPrice: Codable, Hashable, Sendable {
     public let cycle: BillingCycle
 
     init(_ subscription: Subscription) {
-        amount = subscription.price
-        currency = subscription.currency
-        cycle = subscription.billingCycle
+        self.init(amount: subscription.price, currency: subscription.currency, cycle: subscription.billingCycle)
+    }
+
+    init(amount: Decimal, currency: String, cycle: BillingCycle) {
+        self.amount = max(Decimal.zero, amount)
+        self.currency = CurrencyFormatter.normalizeCode(currency, fallback: "USD")
+        if case .customDays(let days) = cycle {
+            self.cycle = .customDays(max(1, days))
+        } else {
+            self.cycle = cycle
+        }
+    }
+
+    func sanitized() -> PlanPrice {
+        PlanPrice(amount: amount, currency: currency, cycle: cycle)
     }
 
     public var formatted: String { CurrencyFormatter.format(amount, currency: currency) + cycle.shortSuffix }
@@ -222,6 +234,8 @@ public struct Subscription: Identifiable, Codable, Hashable, Sendable {
         nextBillingDate: LocalDate,
         billingAnchorDay: Int? = nil,
         status: SubscriptionStatus = .active,
+        noticeDays: Int? = nil,
+        priceHistory: [PriceChange]? = nil,
         trialEndDate: LocalDate? = nil,
         autoRenew: Bool = true,
         remindersEnabled: Bool = true,
@@ -247,6 +261,8 @@ public struct Subscription: Identifiable, Codable, Hashable, Sendable {
         self.nextBillingDate = nextBillingDate
         self.billingAnchorDay = billingAnchorDay ?? nextBillingDate.day
         self.status = status
+        self.noticeDays = noticeDays
+        self.priceHistory = priceHistory
         self.trialEndDate = trialEndDate
         self.autoRenew = autoRenew
         self.remindersEnabled = remindersEnabled
@@ -297,6 +313,11 @@ public struct Subscription: Identifiable, Codable, Hashable, Sendable {
             copy.exchangeRateUsed = nil
         }
         copy.noticeDays = copy.noticeDays.flatMap { (1...365).contains($0) ? $0 : nil }
+        if let history = copy.priceHistory {
+            copy.priceHistory = history.isEmpty
+                ? nil
+                : history.map { PriceChange(date: $0.date, previous: $0.previous.sanitized(), updated: $0.updated.sanitized()) }
+        }
         copy.billingAnchorDay = min(max(copy.billingAnchorDay, 1), 31)
         if case .customDays(let d) = copy.billingCycle {
             copy.billingCycle = .customDays(max(1, d))
@@ -467,7 +488,9 @@ public enum CurrencyFormatter {
 
     public static func format(_ amount: Decimal, currency: String) -> String {
         let code = normalizeCode(currency, fallback: "USD")
-        let number = NSDecimalNumber(decimal: amount)
+        let isNegative = amount < 0
+        let magnitude = isNegative ? -amount : amount
+        let number = NSDecimalNumber(decimal: magnitude)
         let formattedNumber = formatterLock.withLock { pool in
             let formatter: NumberFormatter
             if code == "IDR" {
@@ -477,19 +500,20 @@ public enum CurrencyFormatter {
             } else {
                 formatter = pool.twoDecimal
             }
-            return formatter.string(from: number) ?? "\(amount)"
+            return formatter.string(from: number) ?? "\(magnitude)"
         }
 
+        let sign = isNegative ? "-" : ""
         switch code {
-        case "USD": return "$\(formattedNumber)"
-        case "IDR": return "Rp \(formattedNumber)"
-        case "EUR": return "€\(formattedNumber)"
-        case "GBP": return "£\(formattedNumber)"
-        case "JPY": return "¥\(formattedNumber)"
-        case "SGD": return "S$\(formattedNumber)"
-        case "AUD": return "A$\(formattedNumber)"
-        case "CAD": return "C$\(formattedNumber)"
-        default: return "\(code) \(formattedNumber)"
+        case "USD": return "\(sign)$\(formattedNumber)"
+        case "IDR": return "\(sign)Rp \(formattedNumber)"
+        case "EUR": return "\(sign)€\(formattedNumber)"
+        case "GBP": return "\(sign)£\(formattedNumber)"
+        case "JPY": return "\(sign)¥\(formattedNumber)"
+        case "SGD": return "\(sign)S$\(formattedNumber)"
+        case "AUD": return "\(sign)A$\(formattedNumber)"
+        case "CAD": return "\(sign)C$\(formattedNumber)"
+        default: return "\(sign)\(code) \(formattedNumber)"
         }
     }
 

@@ -88,43 +88,53 @@ public enum ReminderPlanner {
             guard sub.remindersEnabled else { continue }
 
             let targetDates: [LocalDate]
-            let leadDays: [Int]
             let isTrial: Bool
+            let isProjectedAutoRenew: Bool
+            var leads: [Int]
 
             switch sub.status {
             case .trial:
                 guard let target = sub.effectiveTargetDate else { continue }
+                leads = sub.customLeadDays ?? settings.trialLeadDays
+                if let notice = sub.noticeDays, !leads.contains(notice) {
+                    leads.append(notice)
+                }
                 targetDates = [target]
-                leadDays = sub.customLeadDays ?? settings.trialLeadDays
                 isTrial = true
+                isProjectedAutoRenew = false
 
             case .active:
-                leadDays = sub.customLeadDays ?? settings.defaultLeadDays
+                leads = sub.customLeadDays ?? settings.defaultLeadDays
+                if let notice = sub.noticeDays, !leads.contains(notice) {
+                    leads.append(notice)
+                }
                 isTrial = false
                 if sub.autoRenew {
+                    let targetHorizon = horizonEnd.addingDays(leads.max() ?? 0, in: calendar)
                     targetDates = projectedTargetDates(
                         startingAt: sub.nextBillingDate,
                         today: today,
-                        horizonEnd: horizonEnd,
+                        horizonEnd: targetHorizon,
                         cycle: sub.billingCycle,
                         anchorDay: sub.billingAnchorDay,
                         calendar: calendar
                     )
+                    isProjectedAutoRenew = true
                 } else {
                     targetDates = [sub.nextBillingDate]
+                    isProjectedAutoRenew = false
                 }
 
             case .paused, .cancelled:
                 continue
             }
 
-            var leads = leadDays
-            if let notice = sub.noticeDays, !leads.contains(notice) {
-                leads.append(notice)
-            }
             for targetDate in targetDates {
                 for lead in leads {
                     let alertDate = targetDate.addingDays(-lead, in: calendar)
+                    if isProjectedAutoRenew, alertDate > horizonEnd {
+                        continue
+                    }
                     guard let fireDate = alertDate.toDate(
                         hour: settings.reminderHour,
                         minute: settings.reminderMinute,
@@ -195,7 +205,7 @@ public enum ReminderPlanner {
         calendar: Calendar = .current
     ) -> (title: String, subtitle: String, body: String) {
         let title: String
-        if sub.noticeDays == leadDays {
+        if let noticeDays = sub.noticeDays, noticeDays > 0, noticeDays == leadDays {
             title = "Cancellation deadline today: \(sub.name)"
         } else if isTrial {
             switch leadDays {

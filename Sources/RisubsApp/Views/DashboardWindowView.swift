@@ -358,7 +358,7 @@ struct DashboardWindowView: View {
             Divider()
 
             let items = state.attentionSubscriptions
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, sub in
+            ForEach(items) { sub in
                 let days = BillingCalculator.daysUntilDue(for: sub, asOf: state.today) ?? 0
                 HStack(spacing: 11) {
                     SubscriptionIconView(
@@ -405,7 +405,7 @@ struct DashboardWindowView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
 
-                if index < items.count - 1 {
+                if sub.id != items.last?.id {
                     Divider()
                         .padding(.leading, 53)
                 }
@@ -434,19 +434,28 @@ struct DashboardWindowView: View {
             forecastLine("Potential trial charges", amounts: state.upcomingCharges.trialConversions)
         }
         .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
+        )
     }
 
     private func forecastLine(_ label: String, amounts: [String: Decimal]) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+        let display = state.database.settings.displayCurrency
+        let codes = amounts.keys.sorted { lhs, rhs in
+            if lhs == display { return true }
+            if rhs == display { return false }
+            return lhs < rhs
+        }
+        return HStack(alignment: .firstTextBaseline) {
             Text(label)
             Spacer(minLength: 12)
             VStack(alignment: .trailing, spacing: 3) {
-                if amounts.isEmpty {
+                if codes.isEmpty {
                     Text("None").foregroundStyle(.secondary)
                 }
-                ForEach(amounts.keys.sorted(), id: \.self) { code in
+                ForEach(codes, id: \.self) { code in
                     Text(CurrencyFormatter.format(amounts[code, default: 0], currency: code))
                         .font(.body.weight(.medium).monospacedDigit())
                 }
@@ -606,7 +615,11 @@ struct DashboardWindowView: View {
                 let count = state.schedulePlan.notifications.count
                 if state.failedReminderCount > 0 {
                     Text("\(count) scheduled · \(state.failedReminderCount) failed")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Button("Retry", action: state.scheduleNotificationSync)
+                        .controlSize(.mini)
+                        .buttonStyle(.bordered)
                 } else if count == 0 {
                     Text("Reminders ready")
                         .font(.caption)
@@ -688,6 +701,7 @@ private struct SubscriptionRowView: View {
             } label: {
                 Label("Actions for \(subscription.name)", systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -740,8 +754,10 @@ private struct SubscriptionRowView: View {
                     if let target = subscription.effectiveTargetDate {
                         let prefix = subscription.status == .trial ? "Ends" : "Renews"
                         Text("\(prefix) \(target.formattedCompact(referenceYear: today.year))")
+                            .layoutPriority(1)
                     } else {
                         Text(subscription.category.displayName)
+                            .layoutPriority(1)
                     }
 
                     if let email = subscription.accountEmail, !email.isEmpty {
@@ -754,9 +770,7 @@ private struct SubscriptionRowView: View {
                 .foregroundStyle(.secondary)
 
                 if let deadline = subscription.cancellationDeadline {
-                    Label("Cancel by \(deadline.formattedCompact(referenceYear: today.year))", systemImage: "calendar.badge.clock")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
+                    cancellationDeadlineLabel(deadline)
                 } else if !subscription.notes.isEmpty {
                     Text(subscription.notes)
                         .lineLimit(1)
@@ -811,18 +825,18 @@ private struct SubscriptionRowView: View {
         if subscription.effectiveTargetDate != nil {
             Button("Export Date to Calendar…", action: onExport)
         }
-        Divider()
-        if subscription.status == .trial {
-            Button("Convert to Active") {
-                onConvertTrial()
-            }
-        }
-        if subscription.status == .active || subscription.status == .paused {
-            Button(subscription.status == .paused ? "Resume" : "Pause") {
-                onTogglePause()
-            }
-        }
         if subscription.status != .cancelled {
+            Divider()
+            if subscription.status == .trial {
+                Button("Convert to Active") {
+                    onConvertTrial()
+                }
+            }
+            if subscription.status == .active || subscription.status == .paused {
+                Button(subscription.status == .paused ? "Resume" : "Pause") {
+                    onTogglePause()
+                }
+            }
             Button("Mark Cancelled") {
                 onMarkCancelled()
             }
@@ -831,6 +845,27 @@ private struct SubscriptionRowView: View {
         Button("Delete", role: .destructive) {
             onDelete()
         }
+    }
+
+    private func cancellationDeadlineLabel(_ deadline: LocalDate) -> some View {
+        let daysLeft = today.daysUntil(deadline)
+        let dateText = deadline.formattedCompact(referenceYear: today.year)
+        let title: String
+        let color: Color
+        if daysLeft < 0 {
+            title = "Cancel deadline passed (\(dateText))"
+            color = .red
+        } else if daysLeft == 0 {
+            title = "Cancel today"
+            color = .red
+        } else {
+            title = "Cancel by \(dateText)"
+            color = daysLeft <= 3 ? .orange : .secondary
+        }
+        return Label(title, systemImage: "calendar.badge.clock")
+            .lineLimit(1)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
     }
 
     private var rowBackground: Color {

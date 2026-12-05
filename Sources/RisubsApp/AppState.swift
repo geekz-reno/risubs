@@ -297,9 +297,11 @@ final class AppState {
     // MARK: - Local JSON Backup
 
     func exportCalendar(_ subscriptions: [Subscription]) {
+        guard subscriptions.contains(where: { $0.effectiveTargetDate != nil }) else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.calendarEvent]
         panel.nameFieldStringValue = "risubs-renewals.ics"
+        panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try CalendarExport.events(for: subscriptions).write(to: url, atomically: true, encoding: .utf8)

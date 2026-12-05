@@ -83,34 +83,37 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private var acceptedItems: [String: PlannedNotification] = [:]
-
     func syncNotifications(database: RisubsDatabase) async -> (status: UNAuthorizationStatus, plan: SchedulePlan, failed: Int) {
         guard hasValidBundle else { return (.notDetermined, .empty, 0) }
         let plan = ReminderPlanner.plan(database: database, now: Date())
 
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests()
-        let ids = Set(pending.map(\.identifier))
+        guard !Task.isCancelled else { return (.notDetermined, .empty, 0) }
+
+        let pendingById = Dictionary(pending.map { ($0.identifier, $0) }, uniquingKeysWith: { _, last in last })
         let wanted = Set(plan.notifications.map(\.identifier))
-        let staleIds = ids.subtracting(wanted).filter {
-            $0.hasPrefix(ReminderPlanner.identifierPrefix)
-                && !$0.hasPrefix("risubs.test.") && !$0.hasPrefix("risubs.snooze.")
+        let staleIds = pendingById.keys.filter {
+            !wanted.contains($0)
+                && $0.hasPrefix(ReminderPlanner.identifierPrefix)
+                && !$0.hasPrefix("risubs.test.")
+                && !$0.hasPrefix("risubs.snooze.")
         }
         if !staleIds.isEmpty {
             center.removePendingNotificationRequests(withIdentifiers: Array(staleIds))
         }
 
         let status = await refreshAuthorizationStatus()
+        guard !Task.isCancelled else { return (status, .empty, 0) }
         guard status == .authorized || status == .provisional else {
-            acceptedItems = [:]
             return (status, .empty, 0)
         }
 
         var accepted: [PlannedNotification] = []
+        accepted.reserveCapacity(plan.notifications.count)
         for item in plan.notifications {
-            if Task.isCancelled { break }
-            if ids.contains(item.identifier), acceptedItems[item.identifier] == item {
+            if Task.isCancelled { return (status, .empty, 0) }
+            if let existing = pendingById[item.identifier], matches(existing, item: item) {
                 accepted.append(item)
                 continue
             }
@@ -134,9 +137,40 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             }
         }
 
-        acceptedItems = Dictionary(accepted.map { ($0.identifier, $0) }, uniquingKeysWith: { _, last in last })
-        let confirmed = SchedulePlan(notifications: accepted, coveredUntil: accepted.map(\.targetDate).max(), wasCapped: plan.wasCapped)
+        let confirmed = SchedulePlan(
+            notifications: accepted,
+            coveredUntil: accepted.map(\.targetDate).max(),
+            wasCapped: plan.wasCapped
+        )
         return (status, confirmed, plan.notifications.count - accepted.count)
+    }
+
+    private func matches(_ request: UNNotificationRequest, item: PlannedNotification) -> Bool {
+        guard
+            let trigger = request.trigger as? UNCalendarNotificationTrigger,
+            !trigger.repeats,
+            trigger.dateComponents.year == item.fireComponents.year,
+            trigger.dateComponents.month == item.fireComponents.month,
+            trigger.dateComponents.day == item.fireComponents.day,
+            trigger.dateComponents.hour == item.fireComponents.hour,
+            trigger.dateComponents.minute == item.fireComponents.minute
+        else {
+            return false
+        }
+        let content = request.content
+        let expectedCategory = item.websiteURL.flatMap { LocalStore.normalizedWebURL(from: $0) } != nil
+            ? Self.categoryWithURL
+            : Self.categoryStandard
+        let info = content.userInfo
+        return content.title == item.title
+            && content.subtitle == item.subtitle
+            && content.body == item.body
+            && content.categoryIdentifier == expectedCategory
+            && (info["subscriptionId"] as? String) == item.subscriptionId.uuidString
+            && (info["websiteURL"] as? String) == item.websiteURL
+            && (info["iconDomain"] as? String) == item.iconDomain
+            && (info["symbolName"] as? String) == item.symbolName
+            && (info["accentHex"] as? String) == item.accentHex
     }
 
     func sendTestNotification(sample: Subscription?, settings: AppSettings) async throws {
